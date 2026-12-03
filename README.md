@@ -28,7 +28,7 @@ Pipelines is an Enactus UIUC project (FA26). This repo holds the website and its
 | Database + API | [Supabase](https://supabase.com) (Postgres, auto REST API, row-level security) |
 | Auth | Supabase Auth (email magic link, admins and partners only) |
 | File storage | Supabase Storage (logos, flyers) |
-| Serverless | Supabase Edge Functions (form email notifications) |
+| Serverless | Supabase Edge Functions (form submit: CAPTCHA check, save, email) |
 | Scheduled jobs | Supabase cron (`pg_cron`) for listing expiry |
 | Email | Resend |
 | Spam protection | Cloudflare Turnstile |
@@ -42,13 +42,16 @@ pipelines/
 │   ├── src/
 │   │   ├── pages/           # JobBoard, ListingDetail, Resources, Contact, Admin
 │   │   ├── components/
-│   │   └── lib/supabase.ts  # Supabase client
+│   │   └── lib/supabase.ts  # Supabase client + typed query/form helpers
+│   ├── vercel.json          # SPA routing, security headers
 │   └── .env.example
 ├── supabase/
-│   ├── migrations/          # SQL schema + RLS policies
-│   ├── seed.sql             # trades, categories, sample data
+│   ├── config.jsonc         # Supabase CLI config
+│   ├── migrations/          # SQL schema, RLS policies, views, cron, storage
+│   ├── seed.sql             # trades, categories, [SAMPLE] data
 │   └── functions/
-│       └── notify-submission/   # Edge Function: email on new form submission
+│       └── submit-form/     # Edge Function: verify Turnstile, save submission, email team
+├── docs/MIGRATION.md        # setup checklist: Supabase, Vercel, domain, DNS
 └── README.md
 ```
 
@@ -81,15 +84,15 @@ VITE_TURNSTILE_SITE_KEY=your-turnstile-key
 Set these as Supabase secrets for the Edge Function (never commit them):
 
 ```bash
-supabase secrets set RESEND_API_KEY=... TEAM_INBOX=...
+supabase secrets set TURNSTILE_SECRET_KEY=... RESEND_API_KEY=... TEAM_INBOX=... ALLOWED_ORIGINS=...
 ```
 
 ### 3. Set up the database
 
 ```bash
 supabase link --project-ref <project-ref>
-supabase db push          # runs migrations
-psql "$DB_URL" -f supabase/seed.sql   # optional sample data
+supabase db push                 # runs migrations
+supabase db push --include-seed  # optional sample data
 ```
 
 ### 4. Run locally
@@ -125,14 +128,14 @@ Supabase generates the REST API from the schema.
 | `GET /organizations/:id` | Public | Partner profile |
 | `GET /trades`, `GET /resource_categories` | Public | Filter options |
 | `GET /resources?category=` | Public | Resource directory |
-| `POST /submissions` | Public | Forms (CAPTCHA + rate limit) |
+| `POST /functions/v1/submit-form` | Public | Forms (Turnstile check, then saved by the function) |
 | `POST / PATCH / DELETE` on content tables | Admin, partner (own org) | Content management |
 
 ## Security & privacy
 
 - Row-level security is on for **every** table:
   - The public can read published content only
-  - The public can insert into `submissions` but can never read it
+  - The public can't read or write `submissions` directly; forms go through the `submit-form` Edge Function, which checks the CAPTCHA first
   - Partners can edit only rows where `org_id` matches their org
 - No personal data is collected from job seekers. Analytics stay aggregate and anonymous.
 - `fair_chance` and `background_policy` are set only from what the employer confirms, and each listing shows its last-verified date.
@@ -142,16 +145,17 @@ Supabase generates the REST API from the schema.
 
 **Foundation**
 - [ ] Supabase project + repo connected to the frontend
-- [ ] Schema migration + RLS policies
-- [ ] Seed trades, categories and sample listings
-- [ ] `public_opportunities` view + filter queries
+- [x] Schema migration + RLS policies
+- [x] Seed trades, categories and sample listings
+- [x] `public_opportunities` view + filter queries
+- [ ] Domain registered and pointed at Vercel (see `docs/MIGRATION.md`)
 
 **MVP**
 - [ ] Job board wired to live data (list, filters, detail)
 - [ ] Resources page
 - [ ] Contact Us form → `submissions` + email notification
 - [ ] Admin page (login, add/edit, approve)
-- [ ] Expiry cron job + re-verification view
+- [ ] Expiry cron job + re-verification view (SQL done; admin UI to do)
 
 **Later**
 - [ ] Partner logins and self-serve listings
